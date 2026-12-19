@@ -1,11 +1,11 @@
-## Moon Backup Roblox v1.0.0
+## Moon Backup Roblox v1.1.0
 
-Primera versión para Windows, macOS Intel, macOS Apple Silicon y Linux.
+Tratado jurado legal para duplicar solo juegos propios, con permiso escrito o uncopylocked.
 
-- Importa tus `.rbxl`, `.rbxlx`, `.rbxm` y `.rbxmx` exportados desde Roblox Studio.
-- Guarda versiones automáticas v1, v2, v3… sin duplicar copias idénticas.
-- Verifica cada backup con SHA-256.
-- Restaura una versión o expórtala como ZIP.
-- Todo local: no pide contraseña de Roblox ni sube tus juegos.
+- Al importar: usuario/ID de Roblox, base legal y fuente del permiso si aplica.
+- El tratado queda guardado en `manifest.json` y `treaty.json`, y viaja dentro del ZIP.
+- Botón **Reportar**: genera el reporte JSON y abre GitHub para enviar pruebas.
+- Lista pública `banlist.json`: si se prueba una mentira, permaban por ID de Roblox y/o hash del juego, nunca por IP.
+- Descargas para Windows, macOS Intel, macOS Apple Silicon y Linux.
 
 La app no está firmada con certificado de pago; Windows/macOS pueden avisar la primera vez.

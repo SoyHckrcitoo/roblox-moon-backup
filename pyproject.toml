@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "moon-backup-roblox"
-version = "1.0.0"
+version = "1.1.0"
 description = "Copias versionadas locales de tus propios juegos de Roblox"
 readme = "README.md"
 requires-python = ">=3.11"

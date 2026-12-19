@@ -21,7 +21,7 @@ La app no está firmada con certificado de pago. Windows puede mostrar SmartScre
 2. Exporta una copia local con **File → Save to File As…** y guárdala como `.rbxl`.
    - Para un modelo: clic derecho sobre el modelo → **Save to File…** (`.rbxm`).
 3. Abre Moon Backup.
-4. Pulsa **Importar backup**, elige el archivo, pon nombre/nota y confirma que es tu juego o que tienes permiso.
+4. Pulsa **Importar backup**, elige el archivo, pon nombre/nota, tu usuario de Roblox y la base legal: tu juego, permiso escrito o uncopylocked. Acepta el **tratado jurado**: si mientes, permaban por tu ID de Roblox y el hash del juego.
 5. Cada cambio nuevo se guarda como `v1`, `v2`, `v3`… Si importas exactamente el mismo archivo otra vez, no lo duplica.
 6. Para recuperar una versión, selecciónala y pulsa **Restaurar**. Después abre ese `.rbxl` en Studio.
 
@@ -31,7 +31,14 @@ También puedes:
 - exportar un ZIP con el juego y su manifiesto;
 - buscar por nombre o nota;
 - cambiar la carpeta de la biblioteca;
-- borrar una copia local sin tocar tu juego en Roblox.
+- borrar una copia local sin tocar tu juego en Roblox;
+- reportar un tratado jurado falso con el botón **Reportar** (genera el reporte y abre GitHub para enviar pruebas).
+
+## Tratado jurado y permaban
+
+Cada backup nuevo guarda en `manifest.json` y `treaty.json` tu usuario/ID de Roblox, la base legal, la fuente del permiso si aplica, la fecha, el hash SHA-256 del juego y el texto jurado. El ZIP exportado incluye el tratado.
+
+La lista pública [`banlist.json`](banlist.json) se consulta al abrir la app. Si se prueba que alguien mintió, entra ahí por **ID de Roblox y/o hash del juego** —nunca por IP— y la app bloquea guardar/exportar paquetes de esa persona o ese juego. Como es una app local y de código abierto, el permaban protege las funciones compartidas; no puede impedir que alguien modifique su copia local.
 
 Por defecto la biblioteca vive en `Documentos/Moon Backup Roblox`.
 
@@ -40,11 +47,12 @@ Por defecto la biblioteca vive en `Documentos/Moon Backup Roblox`.
 Requiere Python 3.11 o superior:
 
 ```bash
-python -m moon_backup add "MiJuego.rbxl" --name "Mi Juego" --note "antes del boss" --confirm-own
+python -m moon_backup add "MiJuego.rbxl" --name "Mi Juego" --note "antes del boss" --roblox-user SoyHckrcitoo --basis own --swear
 python -m moon_backup list
 python -m moon_backup verify
 python -m moon_backup export ID_DEL_BACKUP ./restaurado
 python -m moon_backup export ID_DEL_BACKUP ./restaurado --zip
+python -m moon_backup report ID_DEL_BACKUP ./reportes --reporter TuUsuario --reason "pruebas"
 ```
 
 ## Desarrollo
