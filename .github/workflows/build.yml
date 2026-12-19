@@ -1,0 +1,86 @@
+name: Build Moon Backup
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+          - os: macos-13
+            label: macOS-Intel
+          - os: macos-14
+            label: macOS-AppleSilicon
+          - os: ubuntu-latest
+            label: Linux
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
+
+      - name: Build app
+        run: python -m PyInstaller --onefile --windowed --name MoonBackup app.py
+
+      - name: Package download
+        run: python scripts/package_release.py "${{ matrix.label }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoonBackup-${{ matrix.label }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create release for VERSION if it does not exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(tr -d '[:space:]' < VERSION)"
+          fi
+          tag="v${version}"
+          ls -lh release-assets
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "La release $tag ya existe; no se sobrescribe."
+          else
+            gh release create "$tag" release-assets/* \
+              --title "Moon Backup Roblox $tag" \
+              --notes-file RELEASE_NOTES.md
+          fi
