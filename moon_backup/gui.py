@@ -7,6 +7,15 @@ import subprocess
 from pathlib import Path
 
 from .banlist import load_banlist, lookup_roblox_user_id, report_issue_url
+from .core import find_ban
+from .roblox_auth import (
+    clear_session,
+    load_client_id,
+    load_session,
+    login_with_browser,
+    save_local_client_id,
+)
+from .roblox_link import download_place_file, fetch_game_info, parse_place_id
 from .core import TREATY_TEXT, BackupError, BackupRecord, Vault, default_vault, human_size
 
 CONFIG_PATH = Path.home() / ".moon-backup-roblox.json"
@@ -62,6 +71,14 @@ def run_gui() -> int:
 
     vault = Vault(load_vault_path(), ban_entries=load_banlist())
     records_by_id: dict[str, BackupRecord] = {}
+    session = load_session()
+    if session and find_ban(
+        vault.ban_entries,
+        roblox_username=session.username,
+        roblox_user_id=session.roblox_user_id,
+    ):
+        clear_session()
+        session = None
 
     style = ttk.Style(root)
     try:
@@ -118,6 +135,98 @@ def run_gui() -> int:
         text="Copias versionadas de tus juegos de Roblox. Importa el .rbxl que exportaste desde Studio.",
         style="Muted.TLabel",
     ).pack(anchor="w", pady=(2, 16))
+
+    account_bar = ttk.Frame(container)
+    account_bar.pack(fill="x", pady=(0, 12))
+    account_var = tk.StringVar()
+    ttk.Label(account_bar, textvariable=account_var).pack(side="left")
+
+    def refresh_account() -> None:
+        if session:
+            account_var.set(f"Roblox: @{session.username} · ID {session.roblox_user_id}")
+        else:
+            account_var.set("Sin sesión de Roblox: inicia sesión para importar, descargar por enlace o compartir.")
+
+    def require_login() -> bool:
+        if session:
+            return True
+        messagebox.showinfo(
+            "Moon Backup",
+            "Inicia sesión con Roblox primero. Así el tratado jurado va ligado a tu cuenta y un baneado no puede unirse con otra identidad inventada.",
+        )
+        return False
+
+    def do_login() -> None:
+        nonlocal session
+        client_id = load_client_id()
+        if not client_id:
+            dialog = tk.Toplevel(root)
+            dialog.title("Configurar login de Roblox")
+            dialog.geometry("560x360")
+            dialog.configure(bg=BG)
+            dialog.transient(root)
+            dialog.grab_set()
+            frame = ttk.Frame(dialog, padding=20)
+            frame.pack(fill="both", expand=True)
+            ttk.Label(frame, text="Falta registrar la app OAuth", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+            ttk.Label(
+                frame,
+                text=(
+                    "El dueño debe crear la app en Roblox Creator Dashboard > Credentials > OAuth 2.0 Apps, "
+                    "con scopes openid + profile y redirect http://localhost:8765/oauth/callback. "
+                    "Pega aquí solo el Client ID público, nunca el secret ni tu contraseña."
+                ),
+                style="Muted.TLabel",
+                wraplength=500,
+            ).pack(anchor="w", pady=(6, 14))
+            client_var = tk.StringVar()
+            ttk.Entry(frame, textvariable=client_var).pack(fill="x", pady=(0, 14))
+
+            def save_client() -> None:
+                if not client_var.get().strip():
+                    return
+                save_local_client_id(client_var.get())
+                dialog.destroy()
+                do_login()
+
+            ttk.Button(frame, text="Guardar Client ID y entrar", style="Accent.TButton", command=save_client).pack(anchor="e")
+            return
+        status_var.set("Abriendo login oficial de Roblox en tu navegador…")
+        root.update_idletasks()
+        try:
+            new_session = login_with_browser(client_id)
+        except BackupError as exc:
+            messagebox.showerror("Moon Backup", str(exc))
+            refresh_account()
+            return
+        ban = find_ban(
+            load_banlist(),
+            roblox_username=new_session.username,
+            roblox_user_id=new_session.roblox_user_id,
+        )
+        if ban:
+            clear_session()
+            session = None
+            refresh_account()
+            messagebox.showerror(
+                "Moon Backup",
+                f"Permaban: la cuenta @{new_session.username} no puede unirse a Moon Backup. Motivo: {ban.get('reason', 'tratado jurado falso')}",
+            )
+            return
+        session = new_session
+        refresh_account()
+        status_var.set(f"Sesión iniciada como @{session.username} ✅")
+
+    def do_logout() -> None:
+        nonlocal session
+        clear_session()
+        session = None
+        refresh_account()
+        status_var.set("Sesión de Roblox cerrada.")
+
+    ttk.Button(account_bar, text="Iniciar sesión con Roblox", style="Accent.TButton", command=do_login).pack(side="right", padx=(8, 0))
+    ttk.Button(account_bar, text="Cerrar sesión", command=do_logout).pack(side="right")
+    refresh_account()
 
     top = ttk.Frame(container)
     top.pack(fill="x", pady=(0, 12))
@@ -188,6 +297,8 @@ def run_gui() -> int:
         status_var.set(f"{shown} backup(s) en la lista · {len(records)} en total.")
 
     def import_backup() -> None:
+        if not require_login():
+            return
         filename = filedialog.askopenfilename(
             title="Elige tu juego exportado desde Roblox Studio",
             filetypes=[
@@ -220,7 +331,7 @@ def run_gui() -> int:
         ttk.Entry(frame, textvariable=note_var).pack(fill="x", pady=(4, 14))
 
         ttk.Label(frame, text="Tu usuario de Roblox").pack(anchor="w")
-        username_var = tk.StringVar()
+        username_var = tk.StringVar(value=session.username if session else "")
         ttk.Entry(frame, textvariable=username_var).pack(fill="x", pady=(4, 12))
 
         ttk.Label(frame, text="Base legal").pack(anchor="w")
@@ -265,14 +376,14 @@ def run_gui() -> int:
 
         def save() -> None:
             try:
-                username = username_var.get().strip().lstrip("@")
+                username = session.username if session else username_var.get().strip().lstrip("@")
                 record, existed = vault.add_backup(
                     source,
                     game_name=name_var.get(),
                     note=note_var.get(),
                     sworn=confirm_var.get(),
                     roblox_username=username,
-                    roblox_user_id=lookup_roblox_user_id(username),
+                    roblox_user_id=session.roblox_user_id if session else lookup_roblox_user_id(username),
                     basis=basis_var.get(),
                     permission_source=source_var.get(),
                 )
@@ -296,6 +407,103 @@ def run_gui() -> int:
             side="right"
         )
 
+    def import_from_link() -> None:
+        if not require_login():
+            return
+        dialog = tk.Toplevel(root)
+        dialog.title("Importar por enlace de Roblox")
+        dialog.geometry("580x640")
+        dialog.configure(bg=BG)
+        dialog.transient(root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=20)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Importar por enlace", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        ttk.Label(
+            frame,
+            text="Pega el enlace de tu juego o de uno con permiso/uncopylocked. Solo se descarga si Roblox lo marca copiable.",
+            style="Muted.TLabel",
+            wraplength=520,
+        ).pack(anchor="w", pady=(2, 14))
+
+        ttk.Label(frame, text="Enlace del juego de Roblox").pack(anchor="w")
+        link_var = tk.StringVar()
+        ttk.Entry(frame, textvariable=link_var).pack(fill="x", pady=(4, 8))
+        info_var = tk.StringVar(value="Pulsa Comprobar para ver nombre, creador y si es copiable.")
+        ttk.Label(frame, textvariable=info_var, style="Muted.TLabel", wraplength=520).pack(anchor="w", pady=(0, 8))
+        state = {"info": None}
+
+        def check_link() -> None:
+            try:
+                info = fetch_game_info(parse_place_id(link_var.get()))
+            except BackupError as exc:
+                messagebox.showerror("Moon Backup", str(exc), parent=dialog)
+                return
+            state["info"] = info
+            estado = "copiable ✅" if info.copying_allowed else "copylocked ⛔"
+            info_var.set(f"{info.name} · creador: {info.creator_name} · {estado}")
+
+        ttk.Button(frame, text="Comprobar enlace", command=check_link).pack(anchor="w", pady=(0, 14))
+
+        ttk.Label(frame, text="Tu usuario de Roblox").pack(anchor="w")
+        username_var = tk.StringVar(value=session.username if session else "")
+        ttk.Entry(frame, textvariable=username_var).pack(fill="x", pady=(4, 12))
+        ttk.Label(frame, text="Base legal").pack(anchor="w")
+        basis_var = tk.StringVar(value="uncopylocked")
+        ttk.Combobox(frame, textvariable=basis_var, state="readonly", values=("own", "permission", "uncopylocked")).pack(fill="x", pady=(4, 12))
+        ttk.Label(frame, text="Nota (opcional)").pack(anchor="w")
+        note_var = tk.StringVar()
+        ttk.Entry(frame, textvariable=note_var).pack(fill="x", pady=(4, 14))
+        ttk.Label(frame, text="Tratado jurado", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(frame, text=TREATY_TEXT, style="Muted.TLabel", wraplength=520).pack(anchor="w", pady=(4, 10))
+        confirm_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(
+            frame,
+            text="Juro que lo anterior es verdad.",
+            variable=confirm_var,
+            bg=BG,
+            fg=TEXT,
+            activebackground=BG,
+            activeforeground=TEXT,
+            selectcolor=PANEL,
+        ).pack(anchor="w", pady=(0, 18))
+
+        def save_link() -> None:
+            import tempfile
+
+            try:
+                info = state["info"] or fetch_game_info(parse_place_id(link_var.get()))
+                username = session.username if session else username_var.get().strip().lstrip("@")
+                with tempfile.TemporaryDirectory() as tmp:
+                    downloaded = download_place_file(info, Path(tmp) / f"{info.place_id}.rbxl")
+                    record, existed = vault.add_backup(
+                        downloaded,
+                        game_name=info.name,
+                        note=note_var.get() or f"Importado por enlace: {info.url}",
+                        sworn=confirm_var.get(),
+                        roblox_username=username,
+                        roblox_user_id=session.roblox_user_id if session else lookup_roblox_user_id(username),
+                        basis=basis_var.get(),
+                        permission_source=info.url,
+                    )
+            except (BackupError, OSError) as exc:
+                messagebox.showerror("Moon Backup", str(exc), parent=dialog)
+                return
+            dialog.destroy()
+            refresh()
+            if tree.exists(record.id):
+                tree.selection_set(record.id)
+                tree.focus(record.id)
+            status_var.set(
+                "Esa copia exacta ya estaba guardada." if existed else f"Descargado y guardado {record.game_name} v{record.version} ✅"
+            )
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cancelar", command=dialog.destroy).pack(side="left")
+        ttk.Button(buttons, text="Jurar y descargar", style="Accent.TButton", command=save_link).pack(side="right")
+
+
     def verify_selected() -> None:
         record = selected_record()
         if not record:
@@ -313,6 +521,8 @@ def run_gui() -> int:
             messagebox.showwarning("Moon Backup", "La copia está dañada o incompleta.")
 
     def export_selected(as_zip: bool) -> None:
+        if as_zip and not require_login():
+            return
         record = selected_record()
         if not record:
             return
@@ -347,6 +557,8 @@ def run_gui() -> int:
         status_var.set("Backup borrado de la biblioteca.")
 
     def report_selected() -> None:
+        if not require_login():
+            return
         record = selected_record()
         if not record:
             return
@@ -372,7 +584,7 @@ def run_gui() -> int:
             wraplength=480,
         ).pack(anchor="w", pady=(4, 16))
         ttk.Label(frame, text="Tu usuario de Roblox (opcional)").pack(anchor="w")
-        reporter_var = tk.StringVar()
+        reporter_var = tk.StringVar(value=session.username if session else "")
         ttk.Entry(frame, textvariable=reporter_var).pack(fill="x", pady=(4, 12))
         ttk.Label(frame, text="Motivo y pruebas").pack(anchor="w")
         reason_text = tk.Text(frame, height=6, bg=PANEL, fg=TEXT, insertcolor=TEXT, borderwidth=0)
@@ -421,9 +633,10 @@ def run_gui() -> int:
 
     actions = ttk.Frame(top)
     actions.pack(side="right", padx=(12, 0))
-    ttk.Button(actions, text="Importar backup", style="Accent.TButton", command=import_backup).pack(
+    ttk.Button(actions, text="Importar por enlace", style="Accent.TButton", command=import_from_link).pack(
         side="left", padx=(0, 8)
     )
+    ttk.Button(actions, text="Importar archivo", command=import_backup).pack(side="left", padx=(0, 8))
     ttk.Button(actions, text="Verificar", command=verify_selected).pack(side="left", padx=(0, 8))
     ttk.Button(actions, text="Restaurar", command=lambda: export_selected(False)).pack(
         side="left", padx=(0, 8)
