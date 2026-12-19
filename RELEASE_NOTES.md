@@ -1,11 +1,8 @@
-## Moon Backup Roblox v1.1.0
+## Moon Backup Roblox v1.2.0
 
-Tratado jurado legal para duplicar solo juegos propios, con permiso escrito o uncopylocked.
-
-- Al importar: usuario/ID de Roblox, base legal y fuente del permiso si aplica.
-- El tratado queda guardado en `manifest.json` y `treaty.json`, y viaja dentro del ZIP.
-- Botón **Reportar**: genera el reporte JSON y abre GitHub para enviar pruebas.
-- Lista pública `banlist.json`: si se prueba una mentira, permaban por ID de Roblox y/o hash del juego, nunca por IP.
+- **Importar por enlace**: pega el enlace de tu juego o de uno con permiso/uncopylocked. La app comprueba nombre, creador y si Roblox lo marca copiable; solo descarga si `copyingAllowed` es verdadero. Un juego copylocked no se descarga ni se fuerza.
+- **Login oficial con Roblox** (OAuth 2.0 + PKCE, sin contraseña ni cookie en la app): el tratado jurado va ligado a tu ID real y una cuenta baneada no puede unirse.
+- Tratado jurado, reporte y permaban por ID de Roblox + hash, nunca por IP.
 - Descargas para Windows, macOS Intel, macOS Apple Silicon y Linux.
 
-La app no está firmada con certificado de pago; Windows/macOS pueden avisar la primera vez.
+Para activar el login público falta registrar la app OAuth en Roblox Creator Dashboard y poner su Client ID público en `oauth_config.json`; Roblox exige revisión para pasar de modo privado a público.

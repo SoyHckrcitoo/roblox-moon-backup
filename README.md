@@ -17,6 +17,15 @@ La app no está firmada con certificado de pago. Windows puede mostrar SmartScre
 
 ## Cómo se usa
 
+### Por enlace
+
+1. Inicia sesión con Roblox en la app.
+2. Pulsa **Importar por enlace** y pega el enlace de tu juego o de uno con permiso/uncopylocked.
+3. Pulsa **Comprobar enlace**: verás nombre, creador y si Roblox lo marca copiable.
+4. Acepta el tratado jurado y descarga. Si está **copylocked**, la app no lo descarga ni lo fuerza: el creador debe exportar el `.rbxl`, pasártelo o ponerlo uncopylocked.
+
+### Por archivo
+
 1. En Roblox Studio abre tu juego.
 2. Exporta una copia local con **File → Save to File As…** y guárdala como `.rbxl`.
    - Para un modelo: clic derecho sobre el modelo → **Save to File…** (`.rbxm`).
@@ -33,6 +42,12 @@ También puedes:
 - cambiar la carpeta de la biblioteca;
 - borrar una copia local sin tocar tu juego en Roblox;
 - reportar un tratado jurado falso con el botón **Reportar** (genera el reporte y abre GitHub para enviar pruebas).
+
+## Login con Roblox
+
+La app usa OAuth 2.0 oficial con PKCE: se abre Roblox en tu navegador y nunca escribes tu contraseña en Moon Backup ni se usa tu cookie. La sesión queda ligada a tu ID de Roblox; si esa cuenta está en `banlist.json`, no puede unirse ni importar/compartir.
+
+Para activar el login público, el dueño debe registrar la app en **Roblox Creator Dashboard > Credentials > OAuth 2.0 Apps** con scopes `openid` + `profile` y redirect `http://localhost:8765/oauth/callback`, y poner el **Client ID público** en `oauth_config.json` (nunca el client secret). Roblox deja las apps nuevas en modo privado con límite de usuarios hasta que pasan revisión para modo público.
 
 ## Tratado jurado y permaban
 
@@ -53,6 +68,8 @@ python -m moon_backup verify
 python -m moon_backup export ID_DEL_BACKUP ./restaurado
 python -m moon_backup export ID_DEL_BACKUP ./restaurado --zip
 python -m moon_backup report ID_DEL_BACKUP ./reportes --reporter TuUsuario --reason "pruebas"
+python -m moon_backup login --client-id TU_CLIENT_ID_PUBLICO
+python -m moon_backup add-link "https://www.roblox.com/games/1818/Crossroads" --roblox-user TuUsuario --basis uncopylocked --swear
 ```
 
 ## Desarrollo
