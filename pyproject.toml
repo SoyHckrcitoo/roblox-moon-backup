@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moon-backup-roblox"
+version = "1.0.0"
+description = "Copias versionadas locales de tus propios juegos de Roblox"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "SoyHckrcitoo" }]
+
+[project.scripts]
+moon-backup = "moon_backup.cli:main"
+
+[tool.setuptools]
+packages = ["moon_backup"]
