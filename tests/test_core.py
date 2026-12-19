@@ -5,6 +5,8 @@ from pathlib import Path
 
 from moon_backup.banlist import parse_banlist, report_issue_url
 from moon_backup.core import BackupError, Vault, find_ban, slugify, verify_treaty
+from moon_backup.roblox_auth import build_authorize_url, make_pkce, session_from_userinfo
+from moon_backup.roblox_link import RobloxGameInfo, download_place_file, parse_place_id
 
 
 class VaultTests(unittest.TestCase):
@@ -128,6 +130,36 @@ class VaultTests(unittest.TestCase):
         )
         self.assertIn("CreadorReal", report.read_text(encoding="utf-8"))
         self.assertIn("issues/new", report_issue_url(record, "es mi juego"))
+
+    def test_parse_roblox_link(self):
+        self.assertEqual(parse_place_id("https://www.roblox.com/games/1818/Crossroads"), 1818)
+        self.assertEqual(parse_place_id("https://www.roblox.com/es/games/1818/x"), 1818)
+        self.assertEqual(parse_place_id("1818"), 1818)
+        with self.assertRaises(BackupError):
+            parse_place_id("https://example.com/games/1818")
+
+    def test_copylocked_link_is_blocked(self):
+        info = RobloxGameInfo(
+            place_id=2753915549,
+            universe_id=994732206,
+            name="Juego copylocked",
+            creator_name="Otro",
+            creator_id=1,
+            copying_allowed=False,
+            url="https://www.roblox.com/games/2753915549",
+        )
+        with self.assertRaises(BackupError):
+            download_place_file(info, self.root / "no.rbxl")
+
+    def test_oauth_pkce_and_userinfo(self):
+        verifier, challenge = make_pkce()
+        self.assertGreaterEqual(len(verifier), 43)
+        url = build_authorize_url("123", "http://localhost:8765/oauth/callback", "state", challenge)
+        self.assertIn("code_challenge_method=S256", url)
+        self.assertIn("scope=openid+profile", url)
+        session = session_from_userinfo({"sub": "777", "preferred_username": "SoyHckrcitoo", "name": "Hckr"})
+        self.assertEqual(session.roblox_user_id, 777)
+        self.assertEqual(session.username, "SoyHckrcitoo")
 
     def test_slugify(self):
         self.assertEqual(slugify("¡Mi Juego Épico!"), "mi-juego-epico")
