@@ -6,7 +6,8 @@ import platform
 import subprocess
 from pathlib import Path
 
-from .core import BackupError, BackupRecord, Vault, default_vault, human_size
+from .banlist import load_banlist, lookup_roblox_user_id, report_issue_url
+from .core import TREATY_TEXT, BackupError, BackupRecord, Vault, default_vault, human_size
 
 CONFIG_PATH = Path.home() / ".moon-backup-roblox.json"
 BG = "#101116"
@@ -59,7 +60,7 @@ def run_gui() -> int:
     root.minsize(820, 540)
     root.configure(bg=BG)
 
-    vault = Vault(load_vault_path())
+    vault = Vault(load_vault_path(), ban_entries=load_banlist())
     records_by_id: dict[str, BackupRecord] = {}
 
     style = ttk.Style(root)
@@ -200,7 +201,7 @@ def run_gui() -> int:
 
         dialog = tk.Toplevel(root)
         dialog.title("Guardar backup")
-        dialog.geometry("520x360")
+        dialog.geometry("560x620")
         dialog.configure(bg=BG)
         dialog.transient(root)
         dialog.grab_set()
@@ -218,10 +219,39 @@ def run_gui() -> int:
         note_var = tk.StringVar()
         ttk.Entry(frame, textvariable=note_var).pack(fill="x", pady=(4, 14))
 
+        ttk.Label(frame, text="Tu usuario de Roblox").pack(anchor="w")
+        username_var = tk.StringVar()
+        ttk.Entry(frame, textvariable=username_var).pack(fill="x", pady=(4, 12))
+
+        ttk.Label(frame, text="Base legal").pack(anchor="w")
+        basis_var = tk.StringVar(value="own")
+        basis_box = ttk.Combobox(
+            frame,
+            textvariable=basis_var,
+            state="readonly",
+            values=("own", "permission", "uncopylocked"),
+        )
+        basis_box.pack(fill="x", pady=(4, 4))
+        ttk.Label(
+            frame,
+            text="own = mi juego · permission = permiso escrito · uncopylocked = el creador permite copiarlo",
+            style="Muted.TLabel",
+            wraplength=500,
+        ).pack(anchor="w", pady=(0, 12))
+
+        ttk.Label(frame, text="Fuente del permiso / enlace uncopylocked").pack(anchor="w")
+        source_var = tk.StringVar()
+        ttk.Entry(frame, textvariable=source_var).pack(fill="x", pady=(4, 14))
+
+        ttk.Label(frame, text="Tratado jurado", font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        ttk.Label(frame, text=TREATY_TEXT, style="Muted.TLabel", wraplength=500).pack(
+            anchor="w", pady=(4, 10)
+        )
+
         confirm_var = tk.BooleanVar(value=False)
         check = tk.Checkbutton(
             frame,
-            text="Es mi juego o tengo permiso para guardar esta copia.",
+            text="Juro que lo anterior es verdad.",
             variable=confirm_var,
             bg=BG,
             fg=TEXT,
@@ -235,11 +265,16 @@ def run_gui() -> int:
 
         def save() -> None:
             try:
+                username = username_var.get().strip().lstrip("@")
                 record, existed = vault.add_backup(
                     source,
                     game_name=name_var.get(),
                     note=note_var.get(),
-                    confirmed_own_or_permission=confirm_var.get(),
+                    sworn=confirm_var.get(),
+                    roblox_username=username,
+                    roblox_user_id=lookup_roblox_user_id(username),
+                    basis=basis_var.get(),
+                    permission_source=source_var.get(),
                 )
             except (BackupError, OSError) as exc:
                 messagebox.showerror("Moon Backup", str(exc), parent=dialog)
@@ -311,12 +346,76 @@ def run_gui() -> int:
         refresh()
         status_var.set("Backup borrado de la biblioteca.")
 
+    def report_selected() -> None:
+        record = selected_record()
+        if not record:
+            return
+        dialog = tk.Toplevel(root)
+        dialog.title("Reportar tratado jurado")
+        dialog.geometry("540x430")
+        dialog.configure(bg=BG)
+        dialog.transient(root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=20)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Reportar tratado jurado", font=("Segoe UI", 16, "bold")).pack(anchor="w")
+        treaty = record.treaty or {}
+        ttk.Label(
+            frame,
+            text=(
+                f"{record.game_name} v{record.version}\n"
+                f"Declarado por @{treaty.get('roblox_username', 'sin tratado')} · "
+                f"base: {treaty.get('basis', 'sin tratado')}\n"
+                f"Hash: {record.sha256[:16]}…"
+            ),
+            style="Muted.TLabel",
+            wraplength=480,
+        ).pack(anchor="w", pady=(4, 16))
+        ttk.Label(frame, text="Tu usuario de Roblox (opcional)").pack(anchor="w")
+        reporter_var = tk.StringVar()
+        ttk.Entry(frame, textvariable=reporter_var).pack(fill="x", pady=(4, 12))
+        ttk.Label(frame, text="Motivo y pruebas").pack(anchor="w")
+        reason_text = tk.Text(frame, height=6, bg=PANEL, fg=TEXT, insertcolor=TEXT, borderwidth=0)
+        reason_text.pack(fill="x", pady=(4, 16))
+
+        def send_report() -> None:
+            reason = reason_text.get("1.0", "end").strip()
+            folder = filedialog.askdirectory(title="Guardar el reporte JSON", parent=dialog)
+            if not folder:
+                return
+            try:
+                target = vault.create_report(
+                    record.id,
+                    folder,
+                    reporter_username=reporter_var.get(),
+                    reason=reason,
+                )
+            except (BackupError, OSError) as exc:
+                messagebox.showerror("Moon Backup", str(exc), parent=dialog)
+                return
+            import webbrowser
+
+            webbrowser.open(report_issue_url(record, reason))
+            dialog.destroy()
+            status_var.set(f"Reporte guardado: {target}")
+            messagebox.showinfo(
+                "Moon Backup",
+                "Reporte guardado y GitHub abierto para enviarlo con pruebas.\n"
+                "Si se confirma la mentira, entrará en banlist.json por ID + hash.",
+            )
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cancelar", command=dialog.destroy).pack(side="left")
+        ttk.Button(buttons, text="Guardar y reportar", style="Accent.TButton", command=send_report).pack(side="right")
+
+
     def change_vault() -> None:
         nonlocal vault
         folder = filedialog.askdirectory(title="Elige la carpeta de la biblioteca")
         if not folder:
             return
-        vault = Vault(folder)
+        vault = Vault(folder, ban_entries=load_banlist())
         save_vault_path(vault.root)
         refresh()
 
@@ -338,6 +437,7 @@ def run_gui() -> int:
     )
     ttk.Button(bottom, text="Cambiar carpeta", command=change_vault).pack(side="left", padx=(0, 8))
     ttk.Button(bottom, text="Actualizar", command=refresh).pack(side="left")
+    ttk.Button(bottom, text="Reportar", command=report_selected).pack(side="right", padx=(8, 0))
     ttk.Button(bottom, text="Borrar backup", command=delete_selected).pack(side="right")
 
     search_var.trace_add("write", lambda *_: refresh())

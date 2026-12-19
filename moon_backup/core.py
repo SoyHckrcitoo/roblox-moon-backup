@@ -12,6 +12,14 @@ from pathlib import Path
 
 ALLOWED_EXTENSIONS = {".rbxl", ".rbxlx", ".rbxm", ".rbxmx"}
 MANIFEST_NAME = "manifest.json"
+TREATY_NAME = "treaty.json"
+TREATY_VERSION = 1
+TREATY_BASES = {"own", "permission", "uncopylocked"}
+TREATY_TEXT = (
+    "Juro que este juego es mío, que tengo permiso escrito de su creador, "
+    "o que su creador lo publicó como uncopylocked/template para copiar. "
+    "Si miento, acepto el permaban de Moon Backup por mi ID de Roblox y el hash del juego."
+)
 
 
 class BackupError(ValueError):
@@ -32,6 +40,7 @@ class BackupRecord:
     sha256: str
     note: str = ""
     format_version: int = 1
+    treaty: dict | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> "BackupRecord":
@@ -48,7 +57,77 @@ class BackupRecord:
             sha256=str(data["sha256"]),
             note=str(data.get("note", "")),
             format_version=int(data.get("format_version", 1)),
+            treaty=data.get("treaty") if isinstance(data.get("treaty"), dict) else None,
         )
+
+
+def treaty_digest(treaty: dict) -> str:
+    payload = {key: value for key, value in treaty.items() if key != "treaty_digest"}
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def make_treaty(
+    *,
+    roblox_username: str,
+    roblox_user_id: int | None,
+    basis: str,
+    permission_source: str,
+    game_sha256: str,
+    accepted_at: str,
+) -> dict:
+    username = roblox_username.strip().lstrip("@")
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,20}", username):
+        raise BackupError("Pon tu usuario de Roblox válido (3-20 letras, números o _).")
+    if basis not in TREATY_BASES:
+        raise BackupError("Elige si es tu juego, tienes permiso o es uncopylocked.")
+    source = permission_source.strip()
+    if basis in {"permission", "uncopylocked"} and not source:
+        raise BackupError("Indica la fuente del permiso o el enlace uncopylocked.")
+    if roblox_user_id is not None and int(roblox_user_id) <= 0:
+        raise BackupError("El ID de Roblox no es válido.")
+    treaty = {
+        "treaty_version": TREATY_VERSION,
+        "roblox_username": username,
+        "roblox_user_id": int(roblox_user_id) if roblox_user_id else None,
+        "basis": basis,
+        "permission_source": source,
+        "game_sha256": game_sha256,
+        "accepted_at": accepted_at,
+        "declaration": TREATY_TEXT,
+    }
+    treaty["treaty_digest"] = treaty_digest(treaty)
+    return treaty
+
+
+def verify_treaty(record: "BackupRecord") -> bool:
+    if not record.treaty:
+        return False
+    return (
+        record.treaty.get("game_sha256") == record.sha256
+        and record.treaty.get("treaty_digest") == treaty_digest(record.treaty)
+    )
+
+
+def find_ban(
+    entries: list[dict],
+    *,
+    roblox_username: str = "",
+    roblox_user_id: int | None = None,
+    game_sha256: str = "",
+) -> dict | None:
+    username = roblox_username.strip().lstrip("@").lower()
+    for entry in entries or []:
+        entry_id = entry.get("roblox_user_id")
+        entry_name = str(entry.get("roblox_username", "")).strip().lstrip("@").lower()
+        entry_hash = str(entry.get("game_sha256", "")).strip().lower()
+        if roblox_user_id and entry_id and int(entry_id) == int(roblox_user_id):
+            return entry
+        if username and entry_name and username == entry_name:
+            return entry
+        if game_sha256 and entry_hash and game_sha256.lower() == entry_hash:
+            return entry
+    return None
 
 
 def slugify(value: str) -> str:
@@ -89,9 +168,16 @@ class Vault:
     No descarga ni extrae juegos de otras personas.
     """
 
-    def __init__(self, root: Path | str):
+    def __init__(self, root: Path | str, ban_entries: list[dict] | None = None):
         self.root = Path(root).expanduser()
         self.root.mkdir(parents=True, exist_ok=True)
+        self.ban_entries = ban_entries or []
+
+    def _raise_if_banned(self, **kwargs) -> None:
+        ban = find_ban(self.ban_entries, **kwargs)
+        if ban:
+            reason = str(ban.get("reason", "tratado jurado falso")).strip()
+            raise BackupError(f"Permaban de Moon Backup: {reason}.")
 
     def _manifest_paths(self) -> list[Path]:
         return sorted(self.root.glob(f"*/*/{MANIFEST_NAME}"))
@@ -136,12 +222,17 @@ class Vault:
         note: str = "",
         *,
         confirmed_own_or_permission: bool = False,
+        sworn: bool = False,
+        roblox_username: str = "",
+        roblox_user_id: int | None = None,
+        basis: str = "own",
+        permission_source: str = "",
     ) -> tuple[BackupRecord, bool]:
-        """Añade una copia. Devuelve (registro, ya_existía)."""
-        if not confirmed_own_or_permission:
-            raise BackupError(
-                "Confirma que es tu juego o que tienes permiso para guardar esta copia."
-            )
+        """Añade una copia con tratado jurado. Devuelve (registro, ya_existía)."""
+        if not (sworn or confirmed_own_or_permission):
+            raise BackupError("Tienes que aceptar el tratado jurado para guardar la copia.")
+        if not roblox_username.strip():
+            raise BackupError("Pon tu usuario de Roblox para firmar el tratado jurado.")
 
         source_path = Path(source).expanduser()
         if not source_path.is_file():
@@ -157,6 +248,11 @@ class Vault:
         clean_name = (game_name or source_path.stem).strip() or source_path.stem
         slug = slugify(clean_name)
         digest = sha256_file(source_path)
+        self._raise_if_banned(
+            roblox_username=roblox_username,
+            roblox_user_id=roblox_user_id,
+            game_sha256=digest,
+        )
 
         existing = [
             record
@@ -195,9 +291,22 @@ class Vault:
                 size_bytes=size,
                 sha256=digest,
                 note=note.strip(),
+                format_version=2,
+                treaty=make_treaty(
+                    roblox_username=roblox_username,
+                    roblox_user_id=roblox_user_id,
+                    basis=basis,
+                    permission_source=permission_source,
+                    game_sha256=digest,
+                    accepted_at=now.isoformat(),
+                ),
             )
             (folder / MANIFEST_NAME).write_text(
                 json.dumps(asdict(record), ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            (folder / TREATY_NAME).write_text(
+                json.dumps(record.treaty, ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
             return record, False
@@ -236,6 +345,13 @@ class Vault:
         as_zip: bool = False,
     ) -> Path:
         record = self.get(backup_id)
+        if as_zip:
+            treaty = record.treaty or {}
+            self._raise_if_banned(
+                roblox_username=str(treaty.get("roblox_username", "")),
+                roblox_user_id=treaty.get("roblox_user_id"),
+                game_sha256=record.sha256,
+            )
         if not self.verify(backup_id):
             raise BackupError("El backup está dañado o incompleto; no se ha exportado.")
 
@@ -251,6 +367,14 @@ class Vault:
             with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 archive.write(source, arcname=record.stored_filename)
                 archive.write(manifest, arcname=MANIFEST_NAME)
+                treaty_file = self.backup_dir(record) / TREATY_NAME
+                if treaty_file.exists():
+                    archive.write(treaty_file, arcname=TREATY_NAME)
+                elif record.treaty:
+                    archive.writestr(
+                        TREATY_NAME,
+                        json.dumps(record.treaty, ensure_ascii=False, indent=2) + "\n",
+                    )
             return target
 
         target = self._unique_destination(destination, record.stored_filename)
@@ -259,6 +383,34 @@ class Vault:
             target.unlink(missing_ok=True)
             raise BackupError("La exportación no coincide con el backup.")
         return target
+
+    def create_report(
+        self,
+        backup_id: str,
+        destination_dir: Path | str,
+        *,
+        reporter_username: str = "",
+        reason: str = "",
+    ) -> Path:
+        record = self.get(backup_id)
+        destination = Path(destination_dir).expanduser()
+        destination.mkdir(parents=True, exist_ok=True)
+        report = {
+            "report_version": 1,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "reporter_roblox_username": reporter_username.strip().lstrip("@"),
+            "reason": reason.strip(),
+            "backup": asdict(record),
+            "treaty_valid": verify_treaty(record),
+            "next_step": (
+                "Envía este reporte al mantenedor. Si se prueba que el tratado era falso, "
+                "se añade a banlist.json por ID de Roblox y hash del juego."
+            ),
+        }
+        target = self._unique_destination(destination, f"reporte-{record.id}.json")
+        target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return target
+
 
     def delete_backup(self, backup_id: str) -> None:
         record = self.get(backup_id)

@@ -5,7 +5,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .core import BackupError, Vault, default_vault, human_size
+from .banlist import load_banlist, lookup_roblox_user_id, report_issue_url
+from .core import BackupError, Vault, default_vault, human_size, verify_treaty
 from .gui import load_vault_path, run_gui
 
 
@@ -24,11 +25,21 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("file", type=Path)
     add.add_argument("--name", help="Nombre del juego")
     add.add_argument("--note", default="", help="Nota de esta versión")
+    add.add_argument("--roblox-user", required=True, help="Tu usuario de Roblox")
+    add.add_argument("--roblox-id", type=int, help="Tu ID de Roblox (si no, se busca)")
     add.add_argument(
-        "--confirm-own",
-        action="store_true",
-        help="Confirmas que es tu juego o que tienes permiso",
+        "--basis",
+        choices=["own", "permission", "uncopylocked"],
+        default="own",
+        help="own=mi juego, permission=permiso escrito, uncopylocked=creador permite copiar",
     )
+    add.add_argument("--permission-source", default="", help="Fuente del permiso/enlace")
+    add.add_argument(
+        "--swear",
+        action="store_true",
+        help="Aceptas el tratado jurado; si mientes, permaban por ID + hash",
+    )
+    add.add_argument("--confirm-own", action="store_true", help="Alias antiguo de --swear")
 
     sub.add_parser("list", help="Listar backups")
 
@@ -40,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("destination", type=Path)
     export.add_argument("--zip", action="store_true", help="Exportar como ZIP")
 
+    report = sub.add_parser("report", help="Crear reporte de tratado jurado falso")
+    report.add_argument("backup_id")
+    report.add_argument("destination", type=Path)
+    report.add_argument("--reporter", default="", help="Tu usuario de Roblox")
+    report.add_argument("--reason", default="", help="Motivo y pruebas")
+
     return parser
 
 
@@ -50,14 +67,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in (None, "gui"):
         return run_gui()
 
-    vault = Vault(args.vault or load_vault_path() or default_vault())
+    vault = Vault(args.vault or load_vault_path() or default_vault(), ban_entries=load_banlist())
     try:
         if args.command == "add":
             record, existed = vault.add_backup(
                 args.file,
                 game_name=args.name,
                 note=args.note,
-                confirmed_own_or_permission=args.confirm_own,
+                sworn=args.swear or args.confirm_own,
+                roblox_username=args.roblox_user,
+                roblox_user_id=args.roblox_id or lookup_roblox_user_id(args.roblox_user),
+                basis=args.basis,
+                permission_source=args.permission_source,
             )
             print(
                 f"{'Ya existía' if existed else 'Guardado'}: "
@@ -85,9 +106,23 @@ def main(argv: list[str] | None = None) -> int:
             all_ok = True
             for record in records:
                 ok = vault.verify(record.id)
-                all_ok = all_ok and ok
-                print(f"{'OK' if ok else 'DAÑADO'}\t{record.id}")
+                treaty_ok = verify_treaty(record) if record.treaty else None
+                all_ok = all_ok and ok and treaty_ok is not False
+                treaty_label = "sin tratado" if treaty_ok is None else ("tratado OK" if treaty_ok else "TRATADO ALTERADO")
+                print(f"{'OK' if ok else 'DAÑADO'}\t{record.id}\t{treaty_label}")
             return 0 if all_ok else 1
+
+        if args.command == "report":
+            record = vault.get(args.backup_id)
+            target = vault.create_report(
+                args.backup_id,
+                args.destination,
+                reporter_username=args.reporter,
+                reason=args.reason,
+            )
+            print(target)
+            print(report_issue_url(record, args.reason))
+            return 0
 
         if args.command == "export":
             target = vault.export_backup(args.backup_id, args.destination, as_zip=args.zip)
